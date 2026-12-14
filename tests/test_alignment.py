@@ -40,6 +40,12 @@ class AlignmentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             token_spans(np.zeros((2, 3), dtype=np.float32), [1, 1])     # a repeat needs a blank between
 
+    def test_viterbi_handles_long_sequences(self):
+        rng = np.random.default_rng(1)
+        labels = rng.integers(1, 5, 90)                     # 181 extended states: more than int8 holds
+        log_probs = np.log(rng.dirichlet(np.ones(5), 400))
+        self.assertEqual(len(spans_from_states(ctc_viterbi(log_probs, labels), len(labels))), 90)
+
     def test_label_classes_sum_member_probabilities(self):
         from tiny_voca_uz.align import ALIGNER_LABEL_CLASSES, class_emissions
         from tiny_voca_uz.text import PHONE_SET

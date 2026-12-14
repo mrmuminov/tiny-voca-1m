@@ -67,7 +67,12 @@ def clean(text):
         text = cyrillic_to_latin(text)
     text = canonical_apostrophes(text)
     text = text.translate(str.maketrans({"«": '"', "»": '"', "“": '"', "”": '"', "„": '"', "–": "—", "―": "—",
-                                         " ": " ", " ": " ", " ": " ", "[": "(", "]": ")", "{": "(", "}": ")"}))
+                                         " ": " ", " ": " ", " ": " ", "[": "(", "]": ")", "{": "(", "}": ")",
+                                         # hyphen look-alikes; invisible marks (soft hyphen, zero-width
+                                         # characters, "¬" from broken soft hyphens) and list bullets go
+                                         "\u2212": "-", "\u2011": "-", "\u2010": "-", "\u00ad": None, "\u200b": None,
+                                         "\u200c": None, "\u200d": None, "\u2060": None, "\ufeff": None, "\u00ac": None,
+                                         "\u2022": " ", "\u00b7": " "}))
     # Letters with foreign diacritics (é, ü, ç) lose them; ʻ and ʼ are kept.
     text = unicodedata.normalize("NFC", "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch)))
     return text.replace("...", "…")

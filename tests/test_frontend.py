@@ -82,6 +82,9 @@ class NormalizerTests(unittest.TestCase):
                     "AQShda, BMTning va KXDRga": "a qe sheda, be em tening va ka xe de erga",
                     "TASS va IShID": "tass va ishid",
                     "TJournal": "tjournal",
+                    "bosh\u00adqargan darslik\u00aclardan\u200b": "boshqargan darsliklardan",
+                    "\u2212 Ha, insof\u2011tavfiq \u2212 dedi": "ha, insof-tavfiq — dedi",
+                    "\u2022 Harorat \u22125": "harorat minus besh",
                     "DIQQAT! YANGI QOIDA": "diqqat! yangi qoida",
                     "olma, nok va h.k.": "olma, nok va hokazo"})
 

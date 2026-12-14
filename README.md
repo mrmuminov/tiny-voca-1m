@@ -1,77 +1,98 @@
-# Tiny-Voca-UZ-1M
+# Tiny-Voca-UZ
 
-Taxminan 1 million parametrli, bitta tilga (o‘zbek tili) va bitta ovozga ixtisoslashgan TTS model.
-24 kHz, CPU inference, keyinchalik ONNX. Arxitektura [tiny-voca](https://github.com/n4ze3m/tiny-voca) (Apache-2.0)
-asosida: FastSpeech 2 uslubidagi transformer + source-filter synthesizer (neural vocoder yo‘q).
+O‘zbek tili uchun ko‘p ovozli (20 speaker) TTS model. Hajmi 8 million parametr, chiqishi 24 kHz.
+CPU'da ishlaydi va ONNX'ga eksport qilinadi.
 
-> Holat: **1-deliverable** (audit, parametr hisobi, 1M student, forward testlar) va
-> **2-bosqich boshlandi**: o‘zbek normalizer va phonemizer. Dataset, distillation va training hali yo‘q.
+Asos — [tiny-voca](https://github.com/n4ze3m/tiny-voca) (Apache-2.0): FastSpeech 2 uslubidagi transformer va
+source-filter synthesizer. Synthesizer pulse train va shovqinni cepstral filtrlar bilan shakllantiradi, alohida
+neural vocoder yo‘q. Pipeline upstream'dan to‘liq olingan: prepare → annotate → train → evaluate → export.
+O‘zgarganlari: o‘zbek frontend, kengroq model, Sidon dataseti va buzz o‘lchovlari.
 
-## Parametrlar (o‘lchangan, `docs/parameter_audit.md`)
+> **Holat.** Kod tayyor va CPU'da end-to-end tekshirilgan (`scripts/run_pipeline.sh smoke`: dataset → ONNX).
+> To‘liq training hali o‘tkazilmagan: u GPU'da bajariladi, qo‘llanma — [docs/training.md](docs/training.md).
 
-| Modul | Original (EN) | Teacher arxitekturasi (UZ inventar) | **Student 1M** |
-|---|---:|---:|---:|
-| Embeddings | 16,704 | 11,328 | 5,664 |
-| Text encoder | 1,588,864 | 1,588,864 | 338,016 |
-| Duration predictor | 123,906 | 123,906 | 56,066 |
-| Prosody stack A + head | 795,971 | 795,971 | 226,083 |
-| Acoustic stack B | 1,985,984 | 1,985,984 | 338,016 |
-| Source-filter head | 25,862 | 25,862 | 12,998 |
-| **Jami** | **4,537,291** | **4,531,915** | **976,843** |
+## Model: 8,018,091 parametr
 
-Original modelning 4,537,291 parametri kodda aynan qayta hosil qilinadi (test bilan tekshiriladi).
-Student hajmi: FP32 3.9 MB, FP16 1.95 MB, INT8 ~1 MB (faqat weight'lar).
+Upstream tuzilmasi saqlangan: 4 / 2 / 5 transformer blok, RoPE va depthwise conv. Faqat kenglik oshirilgan,
+chunki o‘zbek fonetikasi va 20 ta ovoz inglizcha 2 ovozdan ko‘proq sig‘im talab qiladi.
 
-### Spetsifikatsiyaga tuzatish: hidden 80 emas, 96
-
-Hidden=80 va 3/1/2 qatlam bilan model atigi **464,715** parametr bo‘ladi — 1M budjetning yarmi ishlatilmaydi.
-Tanlangan konfiguratsiya:
-
-| | Original | Student |
+| | Upstream (EN) | **Tiny-Voca-UZ** |
 |---|---:|---:|
-| hidden (channels) | 192 | **96** |
-| heads | 4 | 4 (head width 24) |
-| feedforward | 640 | 384 |
-| encoder / prosody / acoustic bloklar | 4 / 2 / 5 | **3 / 2 / 3** |
-| predictor channels | 128 | 96 |
-| speakers | 2 | 1 |
-| stress darajalari | 3 | 2 |
+| channels / heads (head width) | 192 / 4 (48) | **256 / 4 (64)** |
+| feedforward | 640 | **864** |
+| speakers / urg‘u darajalari | 2 / 3 | **20 / 2** |
+| Embeddings | 16,704 | 24,832 |
+| Text encoder | 1,588,864 | 2,839,424 |
+| Duration predictor | 123,906 | 148,482 |
+| Frame transformer A + prosody head | 795,971 | 1,421,763 |
+| Frame transformer B | 1,985,984 | 3,549,152 |
+| Source-filter head | 25,862 | 34,438 |
+| **Jami** | **4,537,291** | **8,018,091** |
 
-96 = teacher kengligining aynan yarmi, shuning uchun feature distillation uchun faqat 96→192 linear projection
-kerak bo‘ladi (u training-only, 1M hisobiga kirmaydi). Boshqa variantlar (80…128 kenglik, turli chuqurlik)
-`docs/parameter_audit.md` dagi sweep jadvalida — ablation uchun.
+FP32 og‘irliklar 32 MB, FP16 16 MB. Faqat training'da ishlatiladigan qismlar (MPD + MRD discriminator'lar,
+yordamchi mel head) 2.7M parametr; ular inference'ga kirmaydi. Hisob: `python -m tiny_voca_uz.inspect`.
 
-## Tuzilma
+## Dataset: `mrmuminov/uzbek_voice_sidon_48k`
 
-```
-src/tiny_voca_uz/
-  symbols.py        o‘zbekcha fonema inventari (51 token; frontend v0, faqat jadval)
-  config.py         Config (student defaultlari), teacher_config(), english_teacher_config()
-  model.py          TinyVocaUZ — original model.py dan olingan; return_hidden distillation uchun
-  params.py         modul bo‘yicha parametr hisobi, tensor shape'lar, sweep
-  teacher_audit.py  teacher checkpoint state_dict'ini kutilgan arxitektura bilan solishtirish
-  frontend/
-    normalizer.py   matn → normallashgan lotin (Kirill, apostrof, raqam, sana, vaqt, birlik, qisqartma)
-    numbers.py      sonlar: miqdor, tartib, kasr, -dan/-gacha, rim raqamlari
-    phonemizer.py   lotin → fonema tokenlari + urg‘u
-    lexicon.py      talaffuz va urg‘u istisnolari
-configs/model_1m.json
-docs/parameter_audit.md
-tests/test_model.py
-```
+29,523 clip, 32.9 soat, 20 speaker (12 erkak, 8 ayol), 48 kHz FLAC. Revision `configs/sidon/revision` da
+qotirilgan. Speaker statistikasi: [docs/dataset.md](docs/dataset.md); frontend qamrovi:
+[docs/frontend_coverage.md](docs/frontend_coverage.md) (28,419 ta noyob matn, o‘qib bo‘lmaydigan belgi 0).
+
+- **Split** (`configs/sidon/splits.json`): matn bo‘yicha ajratilgan. Bir xil gap ikki split'ga tushmaydi.
+  Har bir speaker'dan ~2% validation va ~2% test, kamida 5 tadan: 28,281 / 622 / 620.
+- **Resample**: 48 → 24 kHz, soxr VHQ.
+- **Pitch diapazoni** (`configs/sidon/f0.json`): har bir speaker uchun alohida, 40 clip'ning pyin statistikasidan
+  olingan. Pastki chegara oktava-past xatolarni chiqarib tashlaydi (spk03 va spk08'da p5 aynan shunday xato edi).
+
+Eslatma: dataset kartasida litsenziya ko‘rsatilmagan, audio matnga mosligi alohida tekshirilmagan.
+
+## Buzz'ga qarshi
+
+Source-filter modelda g‘uvillash va metall ovozning manbalari:
+- jarangsiz undoshda pulse train ishlab qolishi;
+- pitch'ning oktava xatolari;
+- yuqori chastotada harmonikaning ortiqcha bo‘lishi.
+
+Ko‘rilgan choralar:
+
+1. **To‘g‘ri voicing ma'lumoti.** pyin oynasi kamida 4 ta pitch davrini sig‘diradi. Diapazon har bir speaker
+   uchun alohida. Natijada 90 Hz erkak ovozida unlilarning voiced ulushi 0.63 dan ~0.8 ga ko‘tarildi, oktava
+   sakrashlari qo‘shilmadi.
+2. **Aniq alignment.** wav2vec2 recognizer o‘zbekcha `a`/`o`/`x` ni eSpeak label'lari bilan boshqacha "eshitadi".
+   Shuning uchun har bir fonema yaqin label'lar sinfi sifatida baholanadi (`align.ALIGNER_LABEL_CLASSES`).
+   Qabul qilingan clip'lar 2/48 dan 44/48 ga oshdi; 4 ta speaker'da tekshirilganda 62/64.
+3. **Training'da GAN.** 8000-qadamdan MPD + MRD discriminator'lar qo‘shiladi (upstream retsepti).
+4. **O‘lchov.** `evaluate` har bir namunada uchta buzz metrikasini (`buzz.py`) generatsiya va yozuv uchun
+   alohida hisoblaydi:
+   - jarangsiz undosh frame'laridagi davriylik;
+   - unlilarda 4–11 kHz spectral flatness;
+   - unlilarda 2–8 kHz cepstral peak prominence.
+
+   Haqiqiy yozuvlarda davriylik ~0.64. 60 qadam o‘qitilgan modelda 0.99, ya’ni buzz bor. Maqsad — yozuv
+   qiymatiga yaqinlashish.
 
 ## Ishga tushirish
 
 ```bash
-pip install torch numpy           # CPU yetarli
-PYTHONPATH=src python -m unittest discover -s tests
-PYTHONPATH=src python -m tiny_voca_uz.params --config configs/model_1m.json
-PYTHONPATH=src python -m tiny_voca_uz.params --markdown > docs/parameter_audit.md
+pip install -e ".[prepare,annotate,evaluate,export]"
+scripts/run_pipeline.sh smoke     # bir necha clip bilan butun pipeline (CPU'da ~4 daqiqa)
+scripts/run_pipeline.sh all       # to‘liq: download → … → export (GPU)
 ```
 
-Testlar: original parametr soni (4,537,291), student 950K–1.05M oralig‘ida, teacher-forced forward
-(`encode → expand → prosody → decode → vocoder`), free-running `synthesize()`, batch padding audioni o‘zgartirmasligi,
-teacher audit'ning original layout'ni to‘g‘ri o‘qishi.
+Batafsil (VRAM, vaqt, qadamlar): [docs/training.md](docs/training.md).
+
+Inference:
+
+```bash
+PYTHONPATH=src python -m tiny_voca_uz.infer --checkpoint runs/main/inference.pt --voice spk04 \
+    --text "Assalomu alaykum! Bugun havo juda yaxshi." --output salom.wav
+```
+
+Testlar:
+
+```bash
+PYTHONPATH=src:tests python -m unittest discover -s tests
+```
 
 ## O‘zbek frontend
 
@@ -79,46 +100,33 @@ teacher audit'ning original layout'ni to‘g‘ri o‘qishi.
 PYTHONPATH=src python -m tiny_voca_uz.frontend "2026-yil 22-noyabr soat 10:30 da 15% chegirma."
 ```
 
-**Normalizer** (tartib qat'iy):
-1. Unicode tozalash; Kirill → Lotin (е/ц kontekst qoidalari bilan); apostroflar: `oʻ gʻ` → U+02BB,
-   so‘z ichidagi tutuq belgisi → U+02BC, qolganlari qo‘shtirnoq.
-2. Raqamli naqshlar: sana (`22.11.2026`), vaqt (`10:30` → "soat o‘n o‘ttiz", oldida "soat" bo‘lsa takrorlanmaydi),
-   `N-so‘z` → tartib son, `10-15` → "o‘ndan o‘n beshgacha", foiz, valyuta, birliklar (km, kg, °C …), kasr (`3,5`),
-   ishora (`-5`), minglik guruhlar (`25 000`), yopishgan qo‘shimchalar (`5ta`, `15%ga`), rim raqami + asr/bob.
-3. Qisqartmalar: `h.k.`, `mln`; harfma-harf o‘qiladigan akronimlar (`TTS` → "te te es", `AQSh` → "a qe she");
-   to‘liq katta harfli gaplar akronim deb o‘qilmaydi.
-4. Belgilar (`&`, `№`, `+` …), kichik harf, bo‘shliqlar.
+**Normalizer** (qadamlar shu tartibda bajariladi):
+1. Unicode tozalash:
+   - Kirill → Lotin;
+   - apostroflar: `oʻ gʻ` → U+02BB, tutuq belgisi → U+02BC;
+   - ko‘rinmas belgilar (soft hyphen, zero-width) olib tashlanadi;
+   - `−` va `‑` → `-`.
+2. Raqamlar:
+   - sana va vaqt;
+   - tartib son (`N-so‘z`), oraliq (`10-15`);
+   - foiz, valyuta, birliklar;
+   - kasr, ishora, minglik guruhlar, rim raqamlari.
+3. Qisqartmalar va akronimlar:
+   - harfma-harf o‘qiladi va qo‘shimchasi saqlanadi (`AQShda` → "a qe sheda");
+   - talaffuz qilsa bo‘ladiganlari so‘z sifatida o‘qiladi (`TASS` → "tass").
+4. Belgilar, kichik harf, bo‘shliqlar.
 
-Kelishilgan qarorlar: 100 → "bir yuz", 1000 → "bir ming" (rasmiy o‘qish); akronimlar o‘zbekcha harf nomlari bilan.
+**Phonemizer**: 35 fonema.
+- Digraflar: `sh ch ng gʻ oʻ`.
+- `x` → χ, `j` → dʒ.
+- `a` → ɑ q/gʻ/x yonida, boshqa joyda æ.
+- So‘z oxiridagi b/d/g jarangsizlanadi.
+- Urg‘u oxirgi bo‘g‘inga tushadi, istisnolar `lexicon.STRESS` da.
 
-**Phonemizer**: `sh ch ng gʻ oʻ` digraflar, `sʼh` → s+h, tutuq → ʔ, `x` → χ, `j` → dʒ (ʒ faqat lug‘atdagi
-o‘zlashma so‘zlarda), `a` → ɑ q/gʻ/x yonida, aks holda æ; `v` → w unlidan keyin undosh oldidan;
-so‘z oxiridagi b/d/g jarangsizlanadi. Urg‘u: oxirgi bo‘g‘in + `lexicon.STRESS` istisnolari.
-
-Hozircha **yo‘q** (ataylab): qo‘shimchaga bog‘liq urg‘u (`-mi`, `-man`, `-chi` urg‘usiz) — morfologik tahlil kerak;
-`i` reduksiyasi (ɨ) qoidasi; gap darajasidagi intonatsiya belgilari. Lug‘at va urg‘u istisnolarini ona tili
-egasi ko‘rib chiqishi kerak. Inventar teacher checkpoint'iga moslashtirilishi mumkin (quyida).
-
-## Ochiq qadam: teacher checkpoint audit
-
-Teacher sifatida `Inomjonov/tiny-voca-uzbek-navoiy` (4.53M, 7.695 soat synthetic male) ishlatiladi.
-Uning state_dict'i hali tekshirilmagan (bu sessiyada huggingface.co ga ruxsat yo‘q edi). Checkpoint yuklab olingach:
-
-```bash
-PYTHONPATH=src python -m tiny_voca_uz.teacher_audit path/to/checkpoint.pt > docs/teacher_audit.md
-```
-
-Bu teacher'ning vocab hajmi, speaker soni, stress darajalari va qatlamlarini o‘qiydi. Agar uning fonema inventari
-`symbols.py` dan farq qilsa, student teacher'nikini qabul qiladi (distillation uchun token id'lar mos bo‘lishi shart).
-
-## Keyingi bosqichlar
-
-1. Teacher audit (yuqorida) va inventarni moslash.
-2. Frontend davomi: morfologik urg‘u qoidalari, kengroq lug‘at, ona tili egasi bilan tekshiruv, sentence splitting.
-3. Teacher inference cache (duration, pitch/voicing/energy, hidden'lar, waveform).
-4. Distillation training (spectral + duration + prosody + feature loss), keyin adversarial refinement.
-5. Evaluation (ASR WER/CER, MOS, CPU RTF) va ONNX/INT8 export.
+Hozircha yo‘q:
+- qo‘shimchaga bog‘liq urg‘u;
+- `i` reduksiyasi.
 
 ## Litsenziya
 
-Apache-2.0. Original tiny-voca kodidan olingan qismlar `NOTICE` faylida ko‘rsatilgan.
+Apache-2.0. Upstream attribution — `NOTICE`.

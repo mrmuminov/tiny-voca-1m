@@ -7,7 +7,9 @@ For every speaker: clips, hours, gender, duration spread. Then pyin over a
 sample of clips (wide 50-600 Hz search, resampled to 24 kHz) gives the 5th and
 95th percentile of voiced F0; the tracker range used by preparation is that
 span widened by a margin, so real low and high notes stay in range while the
-octave below, where pyin's errors land, is excluded. The top margin is wider
+octave below, where pyin's errors land, is excluded: the floor is also at
+least 0.575 x median (just above the octave below), because on some voices
+(spk03, spk08) the 5th percentile itself is already an octave-down error. The top margin is wider
 (x1.8): intonation peaks above p95, and on a 90 Hz voice a x1.35 ceiling cost
 a tenth of the voiced frames with no octave jumps saved.
 """
@@ -35,7 +37,7 @@ def speaker_pitch(waves, rate=24000, hop=256):
         return None
     low, median, high = np.percentile(values, [5, 50, 95])
     return {"p5": round(float(low), 1), "median": round(float(median), 1), "p95": round(float(high), 1),
-            "range": [round(float(max(50.0, low / 1.35)), 1), round(float(min(600.0, high * 1.8)), 1)], "frames": int(len(values))}
+            "range": [round(float(max(50.0, low / 1.35, median * 0.575)), 1), round(float(min(600.0, high * 1.8)), 1)], "frames": int(len(values))}
 
 
 def main():
