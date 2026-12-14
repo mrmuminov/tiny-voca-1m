@@ -23,12 +23,12 @@ from tiny_voca_uz.infer import load_model, match_frontend
 from tiny_voca_uz.text import phonemize
 
 SENTENCES = (
-    "Hello! This is tiny voca.",
-    "The weather is nice today, and I feel very relaxed.",
-    "Did you really pay $42.50 for that on March 3rd, 2024?",
-    "She sells seashells by the seashore; the shells she sells are surely seashells.",
-    "After a long and difficult journey across the mountains, the travellers finally reached the small village, "
-    "where they were welcomed with warm food, a place to sleep and many questions about the road behind them.",
+    "Salom! Bu kichik ovoz modeli.",
+    "Bugun havo yaxshi, men oʻzimni juda yengil his qilyapman.",
+    "Siz haqiqatan ham 2024-yil 3-martda buning uchun 42 ming soʻm toʻladingizmi?",
+    "Gʻoʻza dalasida qishloq xoʻjaligi mutaxassislari ishlashmoqda.",
+    "Togʻlar orqali uzoq va mashaqqatli yoʻldan soʻng sayyohlar nihoyat kichik qishloqqa yetib kelishdi, "
+    "u yerda ularni issiq taom, tunash uchun joy va yoʻl haqidagi koʻplab savollar bilan kutib olishdi.",
 )
 
 

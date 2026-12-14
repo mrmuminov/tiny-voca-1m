@@ -39,10 +39,47 @@ ALIGNER_MODEL = "facebook/wav2vec2-lv-60-espeak-cv-ft"
 ALIGNER_RATE = 16000
 ALIGNER_STRIDE = 320          # samples at 16 kHz: 20 ms
 ALIGNER_CENTER = 200          # a frame's centre: 12.5 ms after its start
-ALIGNMENT_VERSION = 2
+ALIGNMENT_VERSION = 3
 PAUSING = (",", ".", "?", "!", ";", ":", "—", "…")
-# Every inventory phone is a label of the recogniser (checked when it loads);
-# only the unknown-phone token needs a stand-in.
+# Every inventory phone is a label of the recogniser (checked when it loads),
+# but the recogniser learned eSpeak's transcriptions of other languages, not
+# ours of Uzbek: on Uzbek speech it says [a] where we write /æ/, [o oː ɔ] for
+# /ɒ/, [x] for /χ/, [v] for /w/ and mixes [i ɪ ɯ] for unstressed /i/ (measured
+# on 48 recordings: mean CTC probability of the single label /æ/ was 0.02,
+# /ɒ/ 0.00). So each phone is scored as a CLASS of nearby labels: the class
+# probability is the sum of its members'. The transcript still fixes the order;
+# this only stops a correct phone from being starved of frames because eSpeak
+# spells it differently. Alignment only: the TTS inventory does not change.
+ALIGNER_LABEL_CLASSES = {
+    "æ": ("æ", "a", "ɑ", "ɐ", "ɛ", "aː"),
+    "ɑ": ("ɑ", "a", "ɑː", "ɐ", "ɒ"),
+    "ɒ": ("ɒ", "ɔ", "ɔː", "o", "oː", "ɑ", "o̞"),
+    "o": ("o", "oː", "ɵ", "ø", "o̞", "ɔ", "u", "y"),
+    "e": ("e", "eː", "ɛ", "e̞", "ɪ"),
+    "i": ("i", "iː", "ɪ", "ɨ", "ɯ", "y", "ə", "ᵻ"),
+    "ɨ": ("ɨ", "ɯ", "ɪ", "i", "ə", "ᵻ"),
+    "u": ("u", "uː", "ʊ", "ʉ", "y"),
+    "χ": ("χ", "x", "h", "ħ"),
+    "h": ("h", "x", "ħ"),
+    "q": ("q", "k", "qː"),
+    "ʁ": ("ʁ", "ɣ", "q"),
+    "w": ("w", "v", "ʋ", "β", "u"),
+    "v": ("v", "w", "ʋ", "β"),
+    "t": ("t", "t[", "tʲ", "t̪"),
+    "d": ("d", "d[", "dʲ"),
+    "l": ("l", "ɭ", "ɭʲ", "ɫ", "lː"),
+    "n": ("n", "nʲ"),
+    "ŋ": ("ŋ", "n"),
+    "tʃ": ("tʃ", "tʃʲ", "tS", "tɕ"),
+    "dʒ": ("dʒ", "dʒʲ", "dʑ", "dZ"),
+    "ʃ": ("ʃ", "ɕ", "ʂ"),
+    "r": ("r", "ɾ"),
+    "k": ("k", "kʲ"),
+    "ɡ": ("ɡ", "ɡʲ"),
+    "m": ("m", "mʲ"),
+    "s": ("s", "s̪"),
+    "ʔ": ("ʔ",),
+}
 ALIGNER_LABEL_FALLBACK = {UNK: "<unk>"}
 
 
@@ -268,10 +305,20 @@ class PhoneRecognizer:
         missing = [p for p in sorted(PHONE_SET) if p not in self.vocabulary and p not in ALIGNER_LABEL_FALLBACK]
         if missing:
             raise ValueError(f"recogniser has no label for inventory phones {missing}")
+        unknown = sorted({m for members in ALIGNER_LABEL_CLASSES.values() for m in members} - set(self.vocabulary))
+        if unknown:
+            raise ValueError(f"recogniser has no labels {unknown} used by ALIGNER_LABEL_CLASSES")
 
     def label(self, symbol):
         symbol = symbol if symbol in self.vocabulary else ALIGNER_LABEL_FALLBACK[symbol]
         return int(self.vocabulary[symbol])
+
+    def label_class(self, symbol):
+        """Recogniser label ids that count as this phone (its own label first)."""
+        return tuple(int(self.vocabulary[m]) for m in ALIGNER_LABEL_CLASSES.get(symbol, ())) or (self.label(symbol),)
+
+    def emissions(self, log_probs, symbols):
+        return class_emissions(log_probs, [self.label_class(s) for s in symbols], self.blank)
 
     def log_probs(self, wave, sample_rate):
         from scipy.signal import resample_poly
@@ -284,15 +331,30 @@ class PhoneRecognizer:
             return self.model(values).logits[0].float().log_softmax(-1).cpu().numpy()
 
 
+def class_emissions(log_probs, classes, blank):
+    """Collapse recogniser log-probabilities onto one column per label class.
+
+    Returns ``(emissions, labels, blank)``: column 0 is the blank, then one
+    column per distinct class (log of the summed member probabilities), and
+    ``labels`` indexes the columns in transcript order.
+    """
+    distinct = list(dict.fromkeys(classes))
+    columns = [log_probs[:, blank]]
+    for members in distinct:
+        columns.append(np.logaddexp.reduce(log_probs[:, list(members)], axis=1))
+    index = {members: i + 1 for i, members in enumerate(distinct)}
+    return np.stack(columns, axis=1), [index[c] for c in classes], 0
+
+
 def align_utterance(recognizer, phonemized, wave, voiced, config, settings):
     """Return ``(durations, qc)`` for one recording or raise ``ValueError``."""
     symbols = phonemized.symbols
     frames = len(wave) // config.hop
     if len(wave) != frames * config.hop or len(voiced) != frames:
         raise ValueError("waveform length must be frames * hop")
-    labels = [recognizer.label(s) for s in symbols if s in PHONE_SET or s == UNK]
-    log_probs = recognizer.log_probs(wave, config.sample_rate)
-    spans = token_spans(log_probs, labels, recognizer.blank)
+    phones = [s for s in symbols if s in PHONE_SET or s == UNK]
+    log_probs, labels, blank = recognizer.emissions(recognizer.log_probs(wave, config.sample_rate), phones)
+    spans = token_spans(log_probs, labels, blank)
     level = frame_energy_db(wave, config.hop, settings.energy_window)
     silent, threshold = silence_mask(level, settings)
     durations = assemble(symbols, spans, frames, silent, config.hop, config.sample_rate, settings)

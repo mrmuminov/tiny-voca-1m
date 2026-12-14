@@ -190,14 +190,15 @@ class DataTests(unittest.TestCase):
             pq.write_table(pa.Table.from_pylist(rows), source)
             output = root / "features"
             output.mkdir()
-            args = SimpleNamespace(output=output, inputs=[source], split="train", text_column="text", speaker_column="voice_id", resume=False)
+            args = SimpleNamespace(output=output, inputs=[source], split="train", text_column="text", speaker_column="voice_id", resume=False,
+                                   resample_from=None, splits=None, f0_ranges=None, workers=1, limit=None)
             calls = {"count": 0}
 
-            def interrupted(wave, config):
+            def interrupted(wave, config, *rest):
                 calls["count"] += 1
                 if calls["count"] == 2:
                     raise KeyboardInterrupt
-                return extract(wave, config)
+                return extract(wave, config, *rest)
             with patch("tiny_voca_uz.prepare.extract", side_effect=interrupted):
                 with self.assertRaises(KeyboardInterrupt):
                     prepare_split(args, c)
@@ -227,6 +228,43 @@ class DataTests(unittest.TestCase):
             self.assertGreater(int(voiced.sum()), 10)
             self.assertLess(float(stored["prosody"][voiced, 0].abs().median()), 0.1)   # 200 Hz -> log(F0/200) = 0
             self.assertEqual(len(load_acoustic_rows(output, "train", c)), 2)
+
+    def test_preparation_resamples_selects_the_split_and_narrows_pitch(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        import soundfile as sf
+        from tiny_voca_uz.prepare import prepare_split
+        c = Config()
+        seconds = 0.5
+
+        def audio(rate, hertz):
+            stream = io.BytesIO()
+            t = np.arange(int(rate * seconds)) / rate
+            sf.write(stream, 0.1 * np.sin(2 * np.pi * hertz * t), rate, format="FLAC")
+            return {"bytes": stream.getvalue(), "path": None}
+        rows = [{"id": f"r{i}", "text": "Salom.", "speaker_id": "spk01", "audio": audio(48000, 120), "client_id": "abc"} for i in range(4)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.parquet"
+            pq.write_table(pa.Table.from_pylist(rows), source)
+            (root / "splits.json").write_text(json.dumps({"r0": "train", "r1": "validation", "r2": "train", "r3": "train"}))
+            (root / "f0.json").write_text(json.dumps({"spk01": [70, 250]}))
+            args = SimpleNamespace(output=root / "features", inputs=[source], split="train", text_column="text", speaker_column="speaker_id",
+                                   resume=False, resample_from=48000, splits=root / "splits.json", f0_ranges=root / "f0.json",
+                                   workers=2, limit=2)
+            args.output.mkdir()
+            prepare_split(args, c)
+            accepted = recover(args.output / "train.jsonl")
+            self.assertEqual([r["id"] for r in accepted], ["r0", "r2"])       # r1 is validation; the limit stops before r3
+            self.assertEqual(recover(args.output / "train.rejected.jsonl"), [])
+            self.assertEqual(accepted[0]["provenance"]["client_id"], "abc")
+            stored = torch.load(args.output / accepted[0]["path"], weights_only=True)
+            self.assertEqual(stored["wave"].numel(), accepted[0]["frames"] * c.hop)
+            self.assertEqual(accepted[0]["frames"], math.ceil(24000 * seconds / c.hop))
+            voiced = stored["prosody"][:, 1].bool()
+            pitch = float(c.pitch_reference_hz * stored["prosody"][voiced, 0].median().exp())
+            self.assertAlmostEqual(pitch, 120, delta=4)
+            self.assertEqual(stored["speaker"], 1)
 
 
 if __name__ == "__main__":

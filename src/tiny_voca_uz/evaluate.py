@@ -11,6 +11,8 @@ durations, pitch, voicing and energy), then
   recording,
 * re-run the front end on the raw text and verify it reproduces the annotated
   tokens (preparation/inference consistency),
+* measure buzz (``buzz.py``) in generated and recorded audio alike: pulse-train
+  leakage into voiceless consonants and a too-periodic upper band in vowels,
 * write WAV pairs and a report for listening.
 
 Numbers here support a listening test; they do not replace one.
@@ -28,27 +30,37 @@ from .config import Config
 from .data import AnnotatedDataset
 from .infer import load_model, speak
 from .losses import SpectralLoss
-from .text import phonemize
+from .buzz import buzz_metrics
+from .text import SYMBOLS, VOWEL_SET, phonemize
 
+# Not in the dataset (checked at run time): questions, numbers, dates, loanwords,
+# and the sounds that set Uzbek apart (q, x, h, gʻ, oʻ, ng, the tutuq).
 NOVEL_SENTENCES = (
-    "The quick brown fox jumps over the lazy dog near the quiet river.",
-    "Please remember to call your grandmother before the weekend starts.",
-    "How many people are coming to the conference in September?",
-    "I can't believe it's already half past nine; we should leave now!",
-    "Tiny voca is a small text to speech model trained from scratch.",
-    "After the storm passed, the mountain air felt fresh, clear, and surprisingly warm.",
-    "Could you send me the report by Friday afternoon, please?",
-    "She sells seashells by the seashore, and the shells she sells are surely seashells.",
+    "Bugun ob-havo juda yaxshi, kechqurun esa salqin boʻladi.",
+    "Ertaga soat 10:30 da qayerda uchrashamiz?",
+    "Qishloq xoʻjaligi mahsulotlari eksporti 15% ga oshdi.",
+    "2026-yil 22-noyabrda yangi kutubxona ochildi.",
+    "Gʻalaba haqidagi xabar butun shaharga tez tarqaldi!",
+    "Kompyuter va internet texnologiyalari hayotimizni oʻzgartirdi.",
+    "Maʼruzachi sanʼat va madaniyat toʻgʻrisida qiziqarli soʻzladi.",
+    "Samarqand, Buxoro va Xiva qadimiy Ipak yoʻlida joylashgan.",
 )
 SEMITONES = 12 / np.log(2)
+BUZZ_KEYS = tuple(f"{kind}_{metric}" for metric in ("unvoiced_periodicity", "vowel_hf_flatness", "vowel_hf_cpp")
+                  for kind in ("generated", "reference"))
 
 
 def normalizer():
-    try:
-        from transformers.models.whisper.english_normalizer import EnglishTextNormalizer
-        return EnglishTextNormalizer({})
-    except Exception:
-        return lambda text: re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' ]", " ", text.lower())).strip()
+    """Text -> words for WER: the training normalizer (numbers spelled out,
+    Cyrillic transliterated), then one apostrophe and no punctuation, so the
+    many ways to write oʻ / gʻ / tutuq never count as errors."""
+    from .frontend.normalizer import normalize
+
+    def words(text):
+        text = normalize(text)
+        text = re.sub("[ʻʼ'‘’`]", "'", text)
+        return re.sub(r"\s+", " ", re.sub(r"[^\w' ]", " ", text)).strip()
+    return words
 
 
 def spread(indices, lengths, count):
@@ -90,7 +102,8 @@ def main():
     parser.add_argument("--per-voice", type=int, default=4)
     parser.add_argument("--novel", type=int, default=len(NOVEL_SENTENCES))
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--asr-model", default="small.en")
+    parser.add_argument("--asr-model", default="large-v3", help="faster-whisper model; Uzbek needs a multilingual one")
+    parser.add_argument("--asr-device", default="cpu")
     parser.add_argument("--no-asr", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--speed", type=float, default=1.0)
@@ -139,7 +152,9 @@ def main():
                   "attenuated_db": attenuation,
                   "generated_voiced_fraction": round(float(voiced.float().mean()), 3),
                   "generated_pitch_mean_hz": round(float(c.pitch_reference_hz * prediction[voiced, 0].mean().exp()), 1) if voiced.any() else None,
-                  "generated_pitch_std_semitones": round(float(SEMITONES * prediction[voiced, 0].std()), 2) if int(voiced.sum()) > 1 else None}
+                  "generated_pitch_std_semitones": round(float(SEMITONES * prediction[voiced, 0].std()), 2) if int(voiced.sum()) > 1 else None,
+                  **{"generated_" + k: v for k, v in buzz_metrics(wave, phones.symbols, details["durations"][0].cpu().tolist(), c.sample_rate,
+                                                                    c.hop, VOWEL_SET).items()}}
         if job["index"] is not None:
             dataset = datasets[job["group"]]
             row, item = dataset.rows[job["index"]], dataset[job["index"]]
@@ -162,14 +177,16 @@ def main():
                 reference_voiced_fraction=round(float((item["prosody"][:, 1] > 0.5).float().mean()), 3),
                 reference_pitch_mean_hz=round(float(c.pitch_reference_hz * item["prosody"][trusted, 0].mean().exp()), 1) if trusted.any() else None,
                 reference_pitch_std_semitones=round(float(SEMITONES * item["prosody"][trusted, 0].std()), 2) if int(trusted.sum()) > 1 else None,
-                mel_dtw=round(dtw_distance(mel_generated, mel_reference), 4))
+                mel_dtw=round(dtw_distance(mel_generated, mel_reference), 4),
+                **{"reference_" + k: v for k, v in buzz_metrics(reference, [SYMBOLS[t] for t in row["tokens"]], row["durations"],
+                                                                  c.sample_rate, c.hop, VOWEL_SET).items()})
         samples.append(record)
         print(json.dumps({"synthesised": record["id"], "seconds": record["generated_seconds"]}), flush=True)
 
     if not args.no_asr:
         import jiwer
         from faster_whisper import WhisperModel
-        asr = WhisperModel(args.asr_model, device="cpu", compute_type="int8", cpu_threads=8)
+        asr = WhisperModel(args.asr_model, device=args.asr_device, compute_type="int8" if args.asr_device == "cpu" else "float16", cpu_threads=8)
         normalize = normalizer()
 
         def transcribe(path):
@@ -177,7 +194,7 @@ def main():
             audio, rate = sf.read(path, dtype="float32")
             factor = int(np.gcd(rate, 16000))      # the ASR model expects 16 kHz samples
             audio = resample_poly(audio, 16000 // factor, rate // factor).astype(np.float32)
-            segments, _ = asr.transcribe(audio, language="en", beam_size=5, condition_on_previous_text=False, temperature=0.0)
+            segments, _ = asr.transcribe(audio, language="uz", beam_size=5, condition_on_previous_text=False, temperature=0.0)
             return " ".join(segment.text.strip() for segment in segments).strip()
         for record in samples:
             truth = normalize(record["text"])
@@ -198,7 +215,8 @@ def main():
             summary[group][label] = {"samples": sum(s["group"] == group and s["voice"] in voices for s in samples),
                                      **{key: mean(group, voices, key) for key in
                                         ("generated_wer", "reference_wer", "duration_ratio", "pause_ratio", "mel_dtw", "generated_pitch_std_semitones",
-                                         "reference_pitch_std_semitones", "generated_voiced_fraction", "reference_voiced_fraction")}}
+                                         "reference_pitch_std_semitones", "generated_voiced_fraction", "reference_voiced_fraction",
+                                         *BUZZ_KEYS)}}
     mismatched = [s["id"] for s in samples if s.get("tokens_match_annotation") is False]
     report = {"tag": args.tag, "checkpoint": str(args.checkpoint), "step": checkpoint_step,
               "inference_parameters": sum(p.numel() for p in model.parameters()), "asr_model": None if args.no_asr else "faster-whisper " + args.asr_model,

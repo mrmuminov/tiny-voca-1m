@@ -40,6 +40,16 @@ class AlignmentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             token_spans(np.zeros((2, 3), dtype=np.float32), [1, 1])     # a repeat needs a blank between
 
+    def test_label_classes_sum_member_probabilities(self):
+        from tiny_voca_uz.align import ALIGNER_LABEL_CLASSES, class_emissions
+        from tiny_voca_uz.text import PHONE_SET
+        self.assertTrue(set(ALIGNER_LABEL_CLASSES) <= PHONE_SET)
+        self.assertTrue(all(members[0] == phone for phone, members in ALIGNER_LABEL_CLASSES.items()))
+        probs = np.array([[0.5, 0.2, 0.2, 0.1], [0.1, 0.1, 0.1, 0.7]])
+        emissions, labels, blank = class_emissions(np.log(probs), [(1, 2), (3,), (1, 2)], blank=0)
+        self.assertEqual((labels, blank), ([1, 2, 1], 0))
+        np.testing.assert_allclose(np.exp(emissions), [[0.5, 0.4, 0.1], [0.1, 0.2, 0.7]])
+
     def test_durations_follow_emission_onsets_and_cover_every_frame(self):
         symbols = ("<bos>", "h", "æ", "<sp>", "b", "u", ",", "<sp>", "t", "u", ".", "<eos>")
         # Emission frames (20 ms each) of the six phones; a long gap before "t" holds a pause.

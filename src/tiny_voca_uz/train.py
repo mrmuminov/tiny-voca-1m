@@ -16,7 +16,7 @@ import time
 import torch
 from torch import nn
 from torch.nn import functional as F
-from .config import CHECKPOINT_FORMAT, Config
+from .config import CHECKPOINT_FORMAT, PARAMETER_BUDGET, Config
 from .data import AnnotatedDataset, BucketSampler, collate
 from .losses import Discriminators, SpectralLoss, discriminator_loss, generator_gan_loss, masked_mean
 from .model import TinyVoca
@@ -351,7 +351,7 @@ def main():
         validation.preload(validation_indices)
     system, critics = TrainingSystem(c).to(args.device), Discriminators().to(args.device)
     count = sum(p.numel() for p in system.model.parameters())
-    if count > 5_000_000:
+    if count > PARAMETER_BUDGET:
         raise ValueError(f"inference parameter budget exceeded: {count:,}")
     optimizer = torch.optim.AdamW(system.parameters(), lr=args.learning_rate, betas=(0.8, 0.99), weight_decay=0.01)
     critic_optimizer = torch.optim.AdamW(critics.parameters(), lr=args.learning_rate, betas=(0.8, 0.99), weight_decay=0.0)

@@ -4,15 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiny-voca-uz"
-version = "0.0.1"
-description = "Tiny-Voca-UZ-1M: a ~1M-parameter Uzbek text-to-speech model (source-filter synthesis)"
+version = "0.1.0"
+description = "An 8M-parameter multi-speaker Uzbek text-to-speech model with a source-filter waveform head, derived from tiny-voca"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
-dependencies = ["torch>=2.4,<3", "numpy>=1.24,<3"]
+dependencies = ["torch>=2.4,<3", "numpy>=1.24,<3", "soundfile>=0.12,<1"]
+
+[project.optional-dependencies]
+# Acoustic preparation: decoding, 48 -> 24 kHz resampling, pitch tracking, Parquet shards.
+prepare = ["librosa>=0.10.2,<1", "soxr>=0.3,<2", "pyarrow>=15", "huggingface-hub>=0.34,<2"]
+# Annotation only: the pretrained phoneme recogniser used for forced alignment.
+annotate = ["transformers>=4.40,<5", "torchaudio>=2.1,<3", "scipy>=1.10,<2", "huggingface-hub>=0.34,<2"]
+# Evaluation only: Uzbek ASR scoring and comparison with recordings.
+evaluate = ["faster-whisper>=1.0,<2", "jiwer>=3,<5", "librosa>=0.10.2,<1", "scipy>=1.10,<2"]
+export = ["onnx>=1.15", "onnxruntime>=1.17"]
 
 [project.scripts]
-tiny-voca-uz-params = "tiny_voca_uz.params:main"
+tiny-voca-uz-prepare = "tiny_voca_uz.prepare:main"
+tiny-voca-uz-annotate = "tiny_voca_uz.annotate:main"
+tiny-voca-uz-train = "tiny_voca_uz.train:main"
+tiny-voca-uz-evaluate = "tiny_voca_uz.evaluate:main"
+tiny-voca-uz-speak = "tiny_voca_uz.infer:main"
+tiny-voca-uz-inspect = "tiny_voca_uz.inspect:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -79,6 +79,9 @@ class NormalizerTests(unittest.TestCase):
         self.check({"AI, API va TTS": "a i, a pe i va te te es",
                     "AQSh va BMT": "a qe she va be em te",
                     "NATO": "nato",
+                    "AQShda, BMTning va KXDRga": "a qe sheda, be em tening va ka xe de erga",
+                    "TASS va IShID": "tass va ishid",
+                    "TJournal": "tjournal",
                     "DIQQAT! YANGI QOIDA": "diqqat! yangi qoida",
                     "olma, nok va h.k.": "olma, nok va hokazo"})
 

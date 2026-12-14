@@ -43,8 +43,8 @@ def main():
         symbols = phonemize(row["text"]).symbols
         position = [i for i, s in enumerate(symbols) if s in PHONE_SET]
         names = [symbols[i] for i in position]
-        log_probs = recognizer.log_probs(stored["wave"].numpy(), c.sample_rate)
-        spans = token_spans(log_probs, [recognizer.label(s) for s in names], recognizer.blank)
+        log_probs, labels, blank = recognizer.emissions(recognizer.log_probs(stored["wave"].numpy(), c.sample_rate), names)
+        spans = token_spans(log_probs, labels, blank)
         runs.update(last - first + 1 for first, last in spans)
         flips = [(f, bool(voiced[f - 1])) for f in range(1, len(voiced)) if voiced[f - 1] != voiced[f]]
         for k in range(len(names) - 1):

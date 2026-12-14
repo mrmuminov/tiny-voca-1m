@@ -1,7 +1,14 @@
-Tiny-Voca-UZ-1M
-Copyright 2026 Tiny-Voca-UZ-1M contributors
+tiny-voca-uz
+Copyright 2026 tiny-voca-uz contributors
 
-This project includes code derived from tiny-voca
+This project is derived from tiny-voca
 (https://github.com/n4ze3m/tiny-voca, commit d7c5c01f9d6b606c787cda357156ba9389923f57),
 Copyright Muhammed Nazeem, licensed under the Apache License, Version 2.0.
-Modified files: src/tiny_voca_uz/model.py, src/tiny_voca_uz/config.py, src/tiny_voca_uz/params.py.
+
+Files under src/tiny_voca_uz/ named like upstream modules (align, annotate, config,
+data, evaluate, export, infer, inspect, journal, losses, model, prepare, refine,
+train), tests/ and scripts/calibrate_aligner_timing.py, check_onnx.py,
+export_checkpoint.py and plot_alignments.py come from tiny-voca and were modified
+for Uzbek: phoneme inventory and front end (text.py, symbols.py, frontend/),
+model width and speakers, resampling and per-speaker pitch ranges in preparation,
+Uzbek evaluation and buzz diagnostics (buzz.py).

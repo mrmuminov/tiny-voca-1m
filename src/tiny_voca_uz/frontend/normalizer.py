@@ -216,28 +216,53 @@ LETTER_NAMES = {
 ACRONYMS = {"NATO": "nato", "YUNESKO": "yunesko", "YuNESKO": "yunesko", "OAV": "o a ve", "AQSh": "a qe she"}
 ABBREVIATIONS = {"h.k.": "hokazo", "va b.": "va boshqalar", "va boshq.": "va boshqalar", "y.": "yil", "mln": "million",
                  "mlrd": "milliard", "trln": "trillion", "sh.": "shahri", "t.y.": "tugʻilgan yili"}
-_ACRONYM = re.compile(rf"\b(?:[A-Z]|Sh|Ch|[OG]{OKINA}){{2,7}}\b")
+_ACRONYM = re.compile(rf"\b((?:Sh|Ch|[OG]{OKINA}|[A-Z]){{2,7}})([a-z{OKINA}{TUTUQ}]{{0,9}})\b")
+# Suffixes written straight after an acronym: AQShda, BMTning, KXDRga, IIBlar.
+_ACRONYM_SUFFIX = re.compile(r"(?:lar|lik|chi)?(?:ning|ni|ga|ka|qa|dagi|dan|da|day|dek|gacha|cha|si|i)?")
+_ACRONYM_VOWELS = {"A", "E", "I", "O", "U", "O" + OKINA}
+
+
+def _letters(acronym):
+    return re.findall(rf"Sh|Ch|SH|CH|[OG]{OKINA}|[A-Z]", acronym)
+
+
+def pronounceable(acronym):
+    """Four or more letters with vowels and no three consonants in a row are
+    said as a word (TASS, IShID, NATO); others are spelled (KXDR, NDTV)."""
+    letters = _letters(acronym)
+    if len(letters) < 4 or not any(l in _ACRONYM_VOWELS for l in letters):
+        return False
+    run = 0
+    for letter in letters:
+        run = 0 if letter in _ACRONYM_VOWELS else run + 1
+        if run >= 3:
+            return False
+    return True
 
 
 def spell(acronym):
-    parts = re.findall(rf"Sh|Ch|SH|CH|[OG]{OKINA}|[A-Z]", acronym)
+    parts = _letters(acronym)
     return " ".join(LETTER_NAMES[p.upper() if len(p) == 2 and p[1] != OKINA else p] for p in parts)
 
 
 def expand_abbreviations(text):
     for short, full in ABBREVIATIONS.items():
         text = re.sub(rf"(?<![^\W\d_]){re.escape(short)}(?![^\W\d_])", full, text)
-    shouting = not re.search("[a-z]{3}", re.sub(_ACRONYM, "", text))
+    shouting = not re.search("[a-z]{3}", text)          # e.g. "DIQQAT! YANGI QOIDA"
 
     def acronym(m):
-        word = m.group(0)
+        word, suffix = m.group(1), m.group(2)
+        if suffix and not _ACRONYM_SUFFIX.fullmatch(suffix):
+            return m.group(0)                 # a mixed-case name such as TJournal: leave it
         if word in ACRONYMS:
-            return ACRONYMS[word]
+            return ACRONYMS[word] + suffix
         if shouting and len(word) > 3:        # an all-caps sentence: ordinary words
-            return word
+            return m.group(0)
         if sum(ch.isupper() for ch in word) < 2:
-            return word
-        return spell(word)
+            return m.group(0)
+        if pronounceable(word):
+            return word.lower() + suffix
+        return spell(word) + suffix
     return _ACRONYM.sub(acronym, text)
 
 
