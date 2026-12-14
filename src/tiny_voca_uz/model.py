@@ -1,8 +1,7 @@
-"""Tiny-Voca-UZ: feed-forward transformer with a pitch-driven source-filter head.
+"""tiny-voca v2: feed-forward transformer with a pitch-driven source-filter head.
 
-Derived from tiny-voca v2 (https://github.com/n4ze3m/tiny-voca, Apache-2.0,
-commit d7c5c01). Changes: Uzbek symbol table, configurable stress levels,
-class renamed to TinyVocaUZ, ``return_hidden`` for feature distillation.
+From https://github.com/n4ze3m/tiny-voca (Apache-2.0, commit d7c5c01); changed
+only to size the stress table from the config (Uzbek has 2 stress levels).
 
 All weights start random. Tensor conventions: hidden [B,T,C], frame features
 [B,T], waveform [B,S]. Acoustic frame i is centred on sample ``i * hop``.
@@ -25,7 +24,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from .config import Config
-from .symbols import PHONE_IDS, SYMBOL_TO_ID, VOWELS
+from .text import PHONE_IDS, SYMBOL_TO_ID, VOWELS
 
 
 class UtteranceTooLong(ValueError):
@@ -242,7 +241,7 @@ class SourceFilter(nn.Module):
             return wave * audible
 
 
-class TinyVocaUZ(nn.Module):
+class TinyVoca(nn.Module):
     def __init__(self, config=Config()):
         super().__init__()
         self.config = c = config
@@ -263,10 +262,10 @@ class TinyVocaUZ(nn.Module):
         self.acoustic_stack = Stack(c, c.acoustic_layers)
         self.vocoder = SourceFilter(c)
         phones = torch.zeros(c.vocab_size, dtype=torch.bool)
-        phones[[i for i in sorted(PHONE_IDS) if i < c.vocab_size]] = True
+        phones[sorted(PHONE_IDS)] = True
         self.register_buffer("phone_tokens", phones, persistent=False)
         vowels = torch.zeros(c.vocab_size, dtype=torch.bool)
-        vowels[[i for i in (SYMBOL_TO_ID[v] for v in VOWELS) if i < c.vocab_size]] = True
+        vowels[[SYMBOL_TO_ID[v] for v in VOWELS]] = True
         self.register_buffer("vowel_tokens", vowels, persistent=False)
 
     def encode(self, tokens, stress, lengths, speakers):
@@ -352,7 +351,7 @@ class TinyVocaUZ(nn.Module):
 
     @torch.inference_mode()
     def synthesize(self, tokens, stress, lengths, speakers, speed=1.0, pitch_shift=0.0, seed=0, pitch_range=1.0, pitch_jitter=0.0,
-                   voiced_vowels=True, return_hidden=False):
+                   voiced_vowels=True):
         """Free-running synthesis: predicted durations, pitch, voicing and energy."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
             raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
@@ -380,8 +379,4 @@ class TinyVocaUZ(nn.Module):
         if pitch_jitter > 0:
             pitch = pitch + self.pitch_wobble(pitch.shape, pitch_jitter, seed, pitch.device)
         wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device))
-        extras = {"durations": durations, "prosody": prosody, "frame_mask": frame_mask}
-        if return_hidden:
-            # Intermediate states for feature distillation against the teacher.
-            extras.update(encoder=hidden, token_mask=mask, prosody_hidden=prosody_hidden, acoustic=acoustic)
-        return wave, frame_lengths * self.config.hop, extras
+        return wave, frame_lengths * self.config.hop, {"durations": durations, "prosody": prosody, "frame_mask": frame_mask}

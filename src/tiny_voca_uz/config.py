@@ -1,37 +1,41 @@
-"""Model configuration. Defaults are the 1M student (Tiny-Voca-UZ-1M);
-``teacher_config()`` reproduces the original 4.5M architecture for audits."""
-
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 
-from .symbols import STRESS_LEVELS, SYMBOLS
+CHECKPOINT_FORMAT = 4  # 2-3: byte tokens + learned aligner (rejected explicitly).
+SPEAKERS = tuple(f"spk{i:02d}" for i in range(20))   # mrmuminov/uzbek_voice_sidon_48k
+ANNOTATION_VERSION = 3
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
 class Config:
-    # Acoustic features: identical to the teacher so its cached targets are reusable.
+    # Acoustic features (unchanged since feature schema 2; existing files are reused).
     sample_rate: int = 24000
     hop: int = 256
     n_fft: int = 1024
     n_mels: int = 80
     f0_min: float = 50.0
     f0_max: float = 600.0
-    speakers: tuple[str, ...] = ("M1",)
-    vocab_size: int = len(SYMBOLS)
-    stress_levels: int = STRESS_LEVELS
-    # Transformers. 96 = half the teacher width, so feature distillation needs
-    # only a 96 -> 192 linear projection (training-only, not counted).
-    channels: int = 96
+    speakers: tuple[str, ...] = SPEAKERS
+    # Uzbek phoneme tokens from tiny_voca_uz.symbols.SYMBOLS; stress is 0/1.
+    vocab_size: int = 51
+    stress_levels: int = 2
+    # Text encoder and frame-level transformer: 256 wide (upstream 192), ~8.0M parameters.
+    channels: int = 256
     heads: int = 4
-    feedforward: int = 384
+    feedforward: int = 864
     kernel: int = 7
-    encoder_layers: int = 3
+    encoder_layers: int = 4
     prosody_layers: int = 2
-    acoustic_layers: int = 3
+    acoustic_layers: int = 5
     dropout: float = 0.1
-    predictor_channels: int = 96
-    # Source-filter waveform head (unchanged from the teacher).
+    predictor_channels: int = 128
+    # Source-filter waveform head: harmonic branch and noise branch STFT sizes,
+    # causal/anticausal complex-cepstrum orders.
     synth_fft: int = 512
     synth_hop: int = 128
     noise_fft: int = 256
@@ -49,8 +53,11 @@ class Config:
     pitch_reference_hz: float = 200.0
 
     def __post_init__(self):
-        if self.vocab_size < 2 or self.stress_levels < 1:
-            raise ValueError("vocab_size and stress_levels must be positive")
+        from .text import SYMBOLS
+        if self.stress_levels < 1:
+            raise ValueError("stress_levels must be positive")
+        if self.vocab_size != len(SYMBOLS):
+            raise ValueError(f"vocab_size must equal the phoneme inventory size {len(SYMBOLS)}")
         if self.channels % self.heads or (self.channels // self.heads) % 2:
             raise ValueError("channels must be divisible by heads with an even head width")
         if not self.speakers or len(set(self.speakers)) != len(self.speakers):
@@ -72,17 +79,23 @@ class Config:
     def from_dict(cls, value):
         return cls(**{**value, "speakers": tuple(value["speakers"])})
 
+    @classmethod
+    def upstream(cls, **overrides):
+        """The original 4.5M width (192 channels, feed-forward 640) with this inventory."""
+        return cls(**{"channels": 192, "feedforward": 640, **overrides})
+
     @property
     def fingerprint(self):
-        return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True).encode()).hexdigest()
+        return _digest(self.to_dict())
 
+    @property
+    def acoustic_config(self):
+        """Settings that determine stored wave/mel/prosody tensors. Tokens and
+        durations are versioned separately by the annotation layer."""
+        fields = ("sample_rate", "hop", "n_fft", "n_mels", "f0_min", "f0_max")
+        return {**{key: getattr(self, key) for key in fields}, "feature_version": 2,
+                "pitch_reference_hz": 200, "log_floor": 1e-5}
 
-def teacher_config(**overrides):
-    """The original Tiny-Voca v2 architecture (4.5M). With the English inventory
-    (76 symbols, 3 stress levels, 2 voices) it counts exactly 4,537,291."""
-    return replace(Config(), channels=192, feedforward=640, encoder_layers=4, prosody_layers=2, acoustic_layers=5,
-                   predictor_channels=128, **overrides)
-
-
-def english_teacher_config():
-    return teacher_config(vocab_size=76, stress_levels=3, speakers=("F2", "M2"))
+    @property
+    def acoustic_fingerprint(self):
+        return _digest(self.acoustic_config)
